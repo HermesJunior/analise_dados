@@ -26,5 +26,14 @@ else:
     with st.sidebar:
         st.write(f"Olá, **{st.session_state['usuario']['nome']}**")
 
+        sair = st.button(label="Sair",
+            icon=":material/logout:",
+            width="stretch"
+        )
+        if sair:
+            st.session_state["usuario"] = None
+            st.rerun()
+
+    pagina = st.navigation(pages=[pagina_analise])
 
 pagina.run()
