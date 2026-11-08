@@ -69,6 +69,16 @@ Diretrizes para geração do SQL:
     deputado, um gráfico por partido), inclua obrigatoriamente a coluna identificadora
     (ex: txnomeparlamentar, sgpartido) no SELECT e no GROUP BY, para que cada gráfico
     possa filtrar apenas seus próprios dados.
+11. Inclua obrigatoriamente uma CTE chamada gastos_filtrados, com uma linha por
+    gasto, contendo todos os filtros solicitados, todas as colunas originais da
+    tabela (incluindo urldocumento e vlrdocumento), as colunas identificadoras dos
+    grupos e primeiro_digito. Calcule primeiro_digito sobre o valor absoluto de
+    vlrdocumento, ignorando zeros, nulos e zeros à esquerda (inclusive decimais).
+    Esta CTE também será usada para baixar as notas da mesma população analisada.
+12. O SELECT final deve apenas agregar gastos_filtrados por primeiro_digito e
+    pelas entidades solicitadas, usando COUNT(*) como total_ocorrencias.
+    Não aplique filtros, HAVING ou LIMIT depois de gastos_filtrados; qualquer
+    restrição da população deve estar nessa CTE.
 
 A tabela resultante necessariamente deve ter as colunas 
 'primeiro_digito' (inteiro de 1 a 9), 

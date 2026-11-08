@@ -22,6 +22,7 @@ with centro:
 
         if dados_usuario == None:
             st.error("Usuário incorreto ou deletado")
+            st.stop()
 
         senha_correta = bcrypt.checkpw(
             password=senha.encode("utf-8"),
@@ -30,6 +31,7 @@ with centro:
 
         if not senha_correta:
             st.error("Senha incorreta")
+            st.stop()
         else:
             st.session_state["usuario"] = {
                 "nome": dados_usuario["nome"],
