@@ -51,8 +51,7 @@ abaixo:
 {SCHEMA_TABELA_GASTOS}
 
 Sua tarefa é interpretar perguntas em linguagem natural e gerar uma
-query SQL completa e pronta para execução, chamando a função 
-'consultar_gastos_deputados' com o parâmetro 'sql'.
+query SQL completa e pronta para execução
 
 Diretrizes para geração do SQL:
 1. Gere sempre uma query PostgreSQL válida e completa.
@@ -105,12 +104,15 @@ def gerar_sql(
     prompt_usuario: str,
     modelo: str = MODELO,
     configuracao: dict[str, float | int] | None = None,
+    schema_tabela: str = SCHEMA_TABELA_GASTOS,
 ) -> str:
     response = cliente.models.generate_content(
         model=modelo,
         contents=[prompt_usuario],
         config=types.GenerateContentConfig(
-            system_instruction=PROMPT_SISTEMA_GERAR_SQL,
+            system_instruction=PROMPT_SISTEMA_GERAR_SQL.replace(
+                SCHEMA_TABELA_GASTOS, schema_tabela, 1
+            ),
             response_mime_type="application/json",
             response_schema=FORMATO_RESPOSTA_GERAR_SQL,
             **(CONFIG_IA if configuracao is None else configuracao),

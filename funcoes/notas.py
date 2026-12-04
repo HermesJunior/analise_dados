@@ -60,24 +60,25 @@ def selecionar_notas(
     percentual: int,
     metodo: str,
     colunas_grupo: list[str],
+    coluna_arquivo: str = "urldocumento",
 ) -> pd.DataFrame:
     if not 1 <= percentual <= 100:
         raise ValueError("O percentual deve estar entre 1 e 100.")
     if metodo not in {"Aleatória", "Maior valor"}:
         raise ValueError("Método de seleção inválido.")
-    faltantes = set(["primeiro_digito", "urldocumento", "vlrdocumento", *colunas_grupo]) - set(dados.columns)
+    faltantes = set(["primeiro_digito", coluna_arquivo, "vlrdocumento", *colunas_grupo]) - set(dados.columns)
     if faltantes:
         raise ValueError(f"Colunas ausentes nas notas: {sorted(faltantes)}")
     notas = dados.loc[dados["primeiro_digito"].isin(digitos)].copy()
     notas = notas.loc[
-        notas["urldocumento"].notna()
-        & notas["urldocumento"].astype(str).str.strip().ne("")
+        notas[coluna_arquivo].notna()
+        & notas[coluna_arquivo].astype(str).str.strip().ne("")
     ]
-    notas["urldocumento"] = notas["urldocumento"].astype(str).str.strip()
+    notas[coluna_arquivo] = notas[coluna_arquivo].astype(str).str.strip()
     # Uma mesma nota pode aparecer em vários lançamentos do gasto.
     chaves = [*colunas_grupo, "primeiro_digito"]
     notas = notas.sort_values("vlrdocumento", ascending=False).drop_duplicates(
-        subset=[*chaves, "urldocumento"]
+        subset=[*chaves, coluna_arquivo]
     )
     if notas.empty:
         return notas
@@ -126,6 +127,9 @@ def baixar_pdf(url: str) -> bytes:
 def criar_zip_notas(
     notas: pd.DataFrame,
     progresso: Callable[[int, int], None] | None = None,
+    *,
+    coluna_arquivo: str = "urldocumento",
+    ler_arquivo: Callable[[str], tuple[bytes, str]] | None = None,
 ) -> tuple[bytes, pd.DataFrame]:
     buffer = BytesIO()
     registros = []
@@ -133,16 +137,21 @@ def criar_zip_notas(
     with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as arquivo:
         for indice, (_, nota) in enumerate(notas.iterrows(), start=1):
             registro = nota.to_dict()
-            url = str(nota["urldocumento"]).strip()
+            origem = str(nota[coluna_arquivo]).strip()
             nome = ""
             erro = ""
             try:
-                if url not in arquivos:
-                    pdf = baixar_pdf(url)
-                    nome = f"digito_{int(nota['primeiro_digito'])}/nota_{indice:06d}.pdf"
-                    arquivo.writestr(nome, pdf)
-                    arquivos[url] = nome
-                nome = arquivos[url]
+                if origem not in arquivos:
+                    conteudo, extensao = (
+                        ler_arquivo(origem) if ler_arquivo is not None
+                        else (baixar_pdf(origem), ".pdf")
+                    )
+                    if extensao not in {".pdf", ".png", ".jpg", ".jpeg", ".webp"}:
+                        raise ValueError("Extensão de arquivo não permitida.")
+                    nome = f"digito_{int(nota['primeiro_digito'])}/nota_{indice:06d}{extensao}"
+                    arquivo.writestr(nome, conteudo)
+                    arquivos[origem] = nome
+                nome = arquivos[origem]
             except (URLError, TimeoutError, OSError, ValueError) as exc:
                 erro = str(exc)
             registro.update(arquivo=nome, erro=erro)
