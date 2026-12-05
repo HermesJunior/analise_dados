@@ -2,7 +2,6 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 from functools import partial
-from db.db import DATABASE
 from funcoes.benford import calcular_benford, plotar_benford, qui_quadrado
 
 
@@ -12,6 +11,9 @@ from funcoes.notas_usuario import (
     CAMPOS_PADRAO, CampoNota, ProcessamentoNotas, criar_tabela,
     ler_nota_local, listar_campos, listar_tabelas, preparar_notas_locais, schema_notas,
 )
+from funcoes.recursos import checar_recurso
+
+db, usuario = checar_recurso("benford")
 
 processamento: ProcessamentoNotas | None = st.session_state.get("processamento_notas")
 processando_notas = processamento is not None and processamento.ativo
@@ -36,6 +38,7 @@ def atualizar_segregacoes_notas():
 
 @st.fragment(run_every="500ms" if processando_notas else None)
 def mostrar_processamento_notas():
+    checar_recurso("benford")
     processamento: ProcessamentoNotas = st.session_state["processamento_notas"]
     if processamento.ativo:
         if st.button("Cancelar processamento", icon=":material/cancel:"):
@@ -94,9 +97,6 @@ def mostrar_processamento_notas():
             )
 
 
-# Conexão com o banco de dados
-db: DATABASE = st.session_state["db"]
-
 st.title("Análise de Benford")
 st.caption("Analise os gastos dos deputados ou notas fiscais de suas tabelas.")
 
@@ -141,7 +141,6 @@ with st.sidebar:
             ),
         }
 
-usuario = st.session_state["usuario"]["usuario"]
 try:
     tabelas_usuario = listar_tabelas(db, usuario)
 except Exception as erro:

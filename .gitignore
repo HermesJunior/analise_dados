@@ -13,3 +13,5 @@ dados
 *.env
 
 tests
+
+.DS_Store
