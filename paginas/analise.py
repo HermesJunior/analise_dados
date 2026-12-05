@@ -84,10 +84,14 @@ def mostrar_processamento_notas():
         if not processamento.cancelado and processamento.sucessos == processamento.total:
             st.success(
                 "Processamento concluído com sucesso! "
-                f"{processamento.sucessos} documento(s) inseridos na tabela do PostgreSQL."
+                f"{processamento.sucessos} documento(s) inseridos na tabela do PostgreSQL, "
+                f"com {processamento.linhas_inseridas} linha(s)."
             )
         else:
-            st.success(f"{processamento.sucessos} documento(s) adicionados à tabela.")
+            st.success(
+                f"{processamento.sucessos} documento(s) adicionados à tabela, "
+                f"com {processamento.linhas_inseridas} linha(s)."
+            )
 
 
 # Conexão com o banco de dados
@@ -149,8 +153,10 @@ with st.expander("Criar tabela e enviar notas"):
         nome_nova_tabela = st.text_input("Nome da nova tabela")
         st.caption(
             "Informe abaixo o nome e a descrição de cada coluna a extrair. "
-            "O valor total é extraído separadamente para Benford; o nome e o "
-            "caminho do arquivo também são registrados automaticamente."
+            "O valor para Benford é extraído separadamente: o total da nota "
+            "ou o total de cada item, conforme a opção no envio. O nome e o "
+            "caminho do arquivo são registrados automaticamente. Para extrair "
+            "itens, inclua colunas como descrição do item e quantidade."
         )
         colunas_personalizadas = st.data_editor(
             pd.DataFrame(columns=["nome", "descricao"]),
@@ -215,6 +221,13 @@ with st.expander("Criar tabela e enviar notas"):
             consentimento = st.checkbox(
                 "Tenho autorização para enviar estes documentos ao Google Gemini."
             )
+            por_item = st.checkbox(
+                "Extrair uma linha por item da nota",
+                disabled=processando_notas,
+                help="Usa o valor total de cada item para Benford e repete os dados "
+                "gerais da nota. Desmarcado: uma linha com o total da nota. "
+                "Prefira tabelas separadas para não misturar itens e notas completas.",
+            )
             coluna_enviar, coluna_limpar = st.columns(2)
             with coluna_enviar:
                 enviar = st.form_submit_button(
@@ -237,6 +250,7 @@ with st.expander("Criar tabela e enviar notas"):
                         conectar_ia(), usuario, destino,
                         [(documento.name, documento.getvalue()) for documento in documentos],
                         modelo, campos_destino,
+                        por_item=por_item,
                     )
                 except Exception as erro:
                     st.error(f"Não foi possível iniciar o processamento: {erro}")
