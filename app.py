@@ -47,6 +47,9 @@ else:
             width="stretch"
         )
         if sair:
+            processamento = st.session_state.pop("processamento_notas", None)
+            if processamento is not None:
+                processamento.cancelar()
             st.session_state["usuario"] = None
             st.rerun()
 

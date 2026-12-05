@@ -9,9 +9,12 @@ from funcoes.benford import calcular_benford, plotar_benford, qui_quadrado
 from funcoes.ia import CONFIG_IA, MODELO, criar_cliente, gerar_sql
 from funcoes.notas import consulta_notas, criar_zip_notas, selecionar_notas
 from funcoes.notas_usuario import (
-    CAMPOS_PADRAO, CampoNota, criar_tabela, extrair_nota, inserir_nota,
+    CAMPOS_PADRAO, CampoNota, ProcessamentoNotas, criar_tabela,
     ler_nota_local, listar_campos, listar_tabelas, preparar_notas_locais, schema_notas,
 )
+
+processamento: ProcessamentoNotas | None = st.session_state.get("processamento_notas")
+processando_notas = processamento is not None and processamento.ativo
 
 
 @st.cache_resource
@@ -21,9 +24,70 @@ def conectar_ia():
 def limpar_download_notas():
     st.session_state.pop("download_notas", None)
 
+def limpar_arquivos_notas():
+    st.session_state["versao_arquivos_notas"] = (
+        st.session_state.get("versao_arquivos_notas", 0) + 1
+    )
+
 def atualizar_segregacoes_notas():
     st.session_state.pop("digitos_notas", None)
     limpar_download_notas()
+
+
+@st.fragment(run_every="500ms" if processando_notas else None)
+def mostrar_processamento_notas():
+    processamento: ProcessamentoNotas = st.session_state["processamento_notas"]
+    if processamento.ativo:
+        if st.button("Cancelar processamento", icon=":material/cancel:"):
+            processamento.cancelar()
+            st.rerun()
+        st.caption(
+            "Ao cancelar, as notas já adicionadas são mantidas. "
+            "Uma requisição já enviada ao Gemini pode continuar e gerar custos, "
+            "mas seu resultado será descartado."
+        )
+        sucessos_anteriores = processamento.sucessos
+        processamento.atualizar(db)
+        if processamento.sucessos > sucessos_anteriores:
+            st.session_state.pop("resultado_analise", None)
+        if not processamento.ativo:
+            if processamento.sucessos == processamento.total:
+                st.session_state["versao_formulario_notas"] = (
+                    st.session_state.get("versao_formulario_notas", 0) + 1
+                )
+            st.rerun()
+    st.progress(
+        processamento.processados / processamento.total,
+        text=f"Processados: {processamento.processados}/{processamento.total}",
+    )
+    for nome, erro in processamento.erros:
+        st.error(f"Não foi possível processar {nome}: {erro}")
+    if processamento.cancelado:
+        st.info("Processamento cancelado. Nenhum documento pendente será adicionado.")
+        st.caption(
+            f"{processamento.total - processamento.sucessos} documento(s) disponíveis no ZIP: "
+            "os pendentes e os que falharam. Notas já adicionadas não são incluídas."
+        )
+        try:
+            zip_pendentes = processamento.criar_zip_pendentes()
+        except (OSError, ValueError, RuntimeError) as erro:
+            st.error(f"Não foi possível preparar o ZIP dos documentos não processados: {erro}")
+        else:
+            st.download_button(
+                "Baixar ZIP dos documentos não processados",
+                data=zip_pendentes,
+                file_name="documentos_nao_processados.zip",
+                mime="application/zip",
+                on_click="ignore",
+            )
+    if not processamento.ativo and processamento.sucessos:
+        if not processamento.cancelado and processamento.sucessos == processamento.total:
+            st.success(
+                "Processamento concluído com sucesso! "
+                f"{processamento.sucessos} documento(s) inseridos na tabela do PostgreSQL."
+            )
+        else:
+            st.success(f"{processamento.sucessos} documento(s) adicionados à tabela.")
 
 
 # Conexão com o banco de dados
@@ -138,42 +202,51 @@ with st.expander("Criar tabela e enviar notas"):
                 "Colunas fixas desta tabela: "
                 + ", ".join([campo["nome"] for campo in campos_destino] + ["valor total"])
             )
-        with st.form("enviar_notas_usuario"):
+        versao_formulario = st.session_state.get("versao_formulario_notas", 0)
+        versao_arquivos = st.session_state.get("versao_arquivos_notas", 0)
+        with st.form(f"enviar_notas_usuario_{versao_formulario}"):
             documentos = st.file_uploader(
                 "Notas fiscais (PDF ou imagem)",
                 type=["pdf", "png", "jpg", "jpeg", "webp"],
                 accept_multiple_files=True,
                 help="Até 14 MiB por arquivo. O processamento pode gerar custos.",
+                key=f"documentos_notas_{versao_formulario}_{versao_arquivos}",
             )
             consentimento = st.checkbox(
                 "Tenho autorização para enviar estes documentos ao Google Gemini."
             )
-            enviar = st.form_submit_button(
-                "Extrair e adicionar notas", disabled=campos_destino is None,
-            )
+            coluna_enviar, coluna_limpar = st.columns(2)
+            with coluna_enviar:
+                enviar = st.form_submit_button(
+                    "Extrair e adicionar notas",
+                    disabled=campos_destino is None or processando_notas,
+                )
+            with coluna_limpar:
+                st.form_submit_button(
+                    "Limpar arquivos selecionados",
+                    icon=":material/delete_sweep:",
+                    disabled=processando_notas,
+                    on_click=limpar_arquivos_notas,
+                )
         if enviar:
             if not documentos or not consentimento or campos_destino is None:
                 st.warning("Selecione documentos e confirme a autorização para envio.")
             else:
-                sucessos = 0
-                barra = st.progress(0.0, text="Processando documentos...")
-                for indice, documento in enumerate(documentos, start=1):
-                    try:
-                        conteudo = documento.getvalue()
-                        dados = extrair_nota(
-                            conectar_ia(), documento.name, conteudo, modelo,
-                            campos=campos_destino,
-                        )
-                        inserir_nota(db, usuario, destino, documento.name, conteudo, dados)
-                        sucessos += 1
-                    except Exception as erro:
-                        st.error(f"Não foi possível processar {documento.name}: {erro}")
-                    barra.progress(indice / len(documentos), text=f"Processados: {indice}/{len(documentos)}")
-                if sucessos:
-                    st.success(f"{sucessos} documento(s) adicionados à tabela.")
-                    st.session_state.pop("resultado_analise", None)
+                try:
+                    st.session_state["processamento_notas"] = ProcessamentoNotas(
+                        conectar_ia(), usuario, destino,
+                        [(documento.name, documento.getvalue()) for documento in documentos],
+                        modelo, campos_destino,
+                    )
+                except Exception as erro:
+                    st.error(f"Não foi possível iniciar o processamento: {erro}")
+                else:
+                    st.rerun()
     else:
         st.info("Crie uma tabela para enviar documentos.")
+
+    if "processamento_notas" in st.session_state:
+        mostrar_processamento_notas()
 
 tabelas_por_id = {tabela["id"]: tabela for tabela in tabelas_usuario}
 origem = st.selectbox(

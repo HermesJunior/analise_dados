@@ -2,11 +2,14 @@ import json
 import os
 import re
 import unicodedata
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from io import BytesIO
 from pathlib import Path
 from typing import Literal, TypedDict
 from uuid import uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pandas as pd
 from google import genai
@@ -128,6 +131,85 @@ def extrair_nota(
     except (ValueError, InvalidOperation) as exc:
         raise ValueError("O Gemini retornou data ou valor em formato inválido.") from exc
     return dados
+
+
+class ProcessamentoNotas:
+    def __init__(
+        self, cliente: genai.Client, usuario: str, tabela_id: int,
+        documentos: list[tuple[str, bytes]], modelo: str, campos: list[CampoNota],
+    ) -> None:
+        if not documentos:
+            raise ValueError("Selecione documentos para processar.")
+        self.cliente = cliente
+        self.usuario = usuario
+        self.tabela_id = tabela_id
+        self.documentos = list(documentos)
+        self.modelo = modelo
+        self.campos = [campo.copy() for campo in campos]
+        self.total = len(documentos)
+        self.processados = 0
+        self.sucessos = 0
+        self.erros: list[tuple[str, str]] = []
+        self.ativo = True
+        self.cancelado = False
+        self._executor = ThreadPoolExecutor(max_workers=1)
+        self._futuro: Future[dict] | None = None
+        self._pendentes: list[tuple[str, bytes]] = []
+        self._zip_pendentes: bytes | None = None
+
+    def atualizar(self, db: DATABASE) -> None:
+        if not self.ativo:
+            return
+        if self._futuro is not None:
+            if not self._futuro.done():
+                return
+            nome, conteudo = self.documentos[self.processados]
+            try:
+                dados = self._futuro.result()
+                inserir_nota(db, self.usuario, self.tabela_id, nome, conteudo, dados)
+                self.sucessos += 1
+            except Exception as erro:
+                self.erros.append((nome, str(erro)))
+                self._pendentes.append((nome, conteudo))
+            self.processados += 1
+            self._futuro = None
+            if self.processados == self.total:
+                self._encerrar()
+                return
+        nome, conteudo = self.documentos[self.processados]
+        self._futuro = self._executor.submit(
+            extrair_nota, self.cliente, nome, conteudo, self.modelo, campos=self.campos,
+        )
+
+    def cancelar(self) -> None:
+        if self.ativo:
+            self._pendentes.extend(self.documentos[self.processados:])
+            self.cancelado = True
+            self._encerrar()
+
+    def criar_zip_pendentes(self) -> bytes:
+        if not self.cancelado:
+            raise ValueError("O ZIP de pendências só está disponível após o cancelamento.")
+        if self._zip_pendentes is None:
+            buffer = BytesIO()
+            with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as arquivo:
+                for indice, (nome, conteudo) in enumerate(self._pendentes, start=1):
+                    nome_original = Path(nome.replace("\\", "/")).name
+                    arquivo.writestr(f"{indice:06d}_{nome_original}", conteudo)
+            self._zip_pendentes = buffer.getvalue()
+            self._pendentes.clear()
+        return self._zip_pendentes
+
+    def _encerrar(self) -> None:
+        self.ativo = False
+        if self._futuro is not None:
+            self._futuro.cancel()
+            self._futuro = None
+        # Uma chamada já enviada pode terminar, mas seu resultado não será salvo.
+        self._executor.shutdown(wait=False, cancel_futures=True)
+        self.documentos.clear()
+        if not self.cancelado:
+            self._pendentes.clear()
 
 
 def nome_seguro(nome: str) -> str:
