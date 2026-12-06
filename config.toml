@@ -4,4 +4,4 @@
 #   "aws":   banco PostgreSQL (RDS) de db.env; arquivos das notas no bucket S3 de aws.env.
 #
 # As credenciais ficam nos arquivos .env (ignorados pelo git), nunca aqui.
-ambiente = "aws"
+ambiente = "local"
