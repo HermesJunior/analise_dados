@@ -30,16 +30,26 @@ def ambiente(arquivo: Path = ARQUIVO_CONFIG) -> str:
 
 
 def ler_env(nome_arquivo: str, obrigatorias: tuple[str, ...]) -> dict[str, str]:
-    """Lê um .env da raiz do projeto sem alterar as variáveis de ambiente do processo."""
+    """Credenciais do .env da raiz do projeto, completadas pelas variáveis de ambiente.
+
+    O arquivo é opcional (em produção, como no App Platform, só há variáveis de ambiente) e
+    tem precedência sobre elas. Nada é gravado em os.environ.
+    """
     caminho = RAIZ_PROJETO / nome_arquivo
-    if not caminho.exists():
-        raise ValueError(f"Arquivo de credenciais {nome_arquivo} não encontrado.")
-    valores = {
-        chave.upper(): valor.strip() for chave, valor in dotenv_values(caminho).items() if valor
-    }
+    valores: dict[str, str] = {}
+    if caminho.exists():
+        valores = {
+            chave.upper(): valor.strip() for chave, valor in dotenv_values(caminho).items() if valor
+        }
+    ambiente_do_processo = {chave.upper(): valor.strip() for chave, valor in os.environ.items() if valor}
+    for chave in obrigatorias:
+        if not valores.get(chave) and ambiente_do_processo.get(chave):
+            valores[chave] = ambiente_do_processo[chave]
     faltando = [chave for chave in obrigatorias if not valores.get(chave)]
     if faltando:
-        raise ValueError(f"Preencha {', '.join(faltando)} em {nome_arquivo}.")
+        raise ValueError(
+            f"Defina {', '.join(faltando)} em {nome_arquivo} ou como variável de ambiente."
+        )
     return valores
 
 
