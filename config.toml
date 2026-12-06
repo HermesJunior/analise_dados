@@ -1,0 +1,7 @@
+# Onde a aplicação roda. Troque o valor e reinicie o app (streamlit run app.py).
+#
+#   "local": banco PostgreSQL de db.local.env; arquivos das notas na pasta notas/.
+#   "aws":   banco PostgreSQL (RDS) de db.env; arquivos das notas no bucket S3 de aws.env.
+#
+# As credenciais ficam nos arquivos .env (ignorados pelo git), nunca aqui.
+ambiente = "aws"

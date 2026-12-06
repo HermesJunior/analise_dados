@@ -1,12 +1,11 @@
 import json
-import os
 import re
 import unicodedata
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal, TypedDict
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -18,6 +17,7 @@ from sqlalchemy import Date, String, Text, bindparam, inspect, text
 from sqlalchemy.engine import Connection
 
 from db.db import DATABASE
+from funcoes.armazenamento import Armazenamento, obter_armazenamento
 
 class CampoNota(TypedDict):
     nome: str
@@ -402,30 +402,25 @@ def preparar_notas_locais(
     return notas, pastas
 
 
-def ler_nota_local(origem: str, pastas: list[Path], raiz: Path = Path("notas")) -> tuple[bytes, str]:
-    raiz_resolvida = raiz.resolve()
-    caminho = Path(origem).resolve()
-    permitidas = [raiz_resolvida / pasta.relative_to(raiz) for pasta in pastas]
-    if not any(
-        pasta.is_relative_to(raiz_resolvida) and caminho.parent == pasta
-        for pasta in permitidas
-    ):
-        raise ValueError("O arquivo está fora da pasta autorizada para esta tabela.")
-    conteudo = caminho.read_bytes()
-    tipo_documento(caminho.name, conteudo)
-    return conteudo, caminho.suffix.lower()
+def ler_nota_local(origem: str, pastas: list[Path], raiz: Path | None = None) -> tuple[bytes, str]:
+    """Lê o documento no armazenamento do ambiente (disco ou S3), só se estiver em `pastas`."""
+    conteudo = obter_armazenamento(raiz).ler(origem, pastas)
+    nome = PurePosixPath(origem.replace("\\", "/")).name
+    tipo_documento(nome, conteudo)
+    return conteudo, PurePosixPath(nome).suffix.lower()
 
 
 def inserir_nota(
     db: DATABASE, usuario: str, tabela_id: int, nome: str,
-    conteudo: bytes, dados: dict | list[dict], raiz: Path = Path("notas"),
+    conteudo: bytes, dados: dict | list[dict], raiz: Path | None = None,
+    armazenamento: Armazenamento | None = None,
 ) -> None:
     tipo_documento(nome, conteudo)
     nome_original = Path(nome.replace("\\", "/")).name
     if not nome_original:
         raise ValueError("Nome de arquivo inválido.")
-    destino = None
-    criado = False
+    armazenamento = armazenamento or obter_armazenamento(raiz)
+    referencia = None
     try:
         with db.engine.begin() as con:
             tabela = tabela_autorizada(con, usuario, tabela_id)
@@ -438,17 +433,12 @@ def inserir_nota(
             ):
                 raise ValueError("Os dados extraídos não correspondem às colunas da tabela.")
             tabela_sql = nome_fisico(tabela["nome_fisico"])
-            pasta_usuario = raiz / f"{nome_seguro(usuario)}-{cliente_id(con, usuario)}"
-            pasta_usuario.mkdir(mode=0o700, parents=True, exist_ok=True)
-            pasta_usuario.chmod(0o700)
-            pasta = pasta_usuario / f"{nome_seguro(tabela['nome'])}-{tabela_id}"
-            pasta.mkdir(mode=0o700, exist_ok=True)
-            pasta.chmod(0o700)
-            destino = pasta / f"{uuid4().hex}{Path(nome_original).suffix.lower()}"
-            descritor = os.open(destino, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            criado = True
-            with os.fdopen(descritor, "wb") as arquivo:
-                arquivo.write(conteudo)
+            chave = (
+                f"{nome_seguro(usuario)}-{cliente_id(con, usuario)}/"
+                f"{nome_seguro(tabela['nome'])}-{tabela_id}/"
+                f"{uuid4().hex}{Path(nome_original).suffix.lower()}"
+            )
+            referencia = armazenamento.salvar(chave, conteudo)
             colunas = ", ".join(f'"{nome}"' for nome in nomes)
             parametros = ", ".join(f":{nome}" for nome in nomes)
             if colunas:
@@ -459,12 +449,15 @@ def inserir_nota(
                     ({colunas}vlrdocumento, arquivo_pdf, caminho_arquivo)
                 VALUES ({parametros}:valor, :arquivo_pdf, :caminho_arquivo)
             """), [
-                {**linha, "arquivo_pdf": nome_original, "caminho_arquivo": str(destino)}
+                {**linha, "arquivo_pdf": nome_original, "caminho_arquivo": referencia}
                 for linha in linhas
             ])
     except Exception:
-        if criado and destino is not None:
-            destino.unlink(missing_ok=True)
+        if referencia is not None:
+            try:
+                armazenamento.remover(referencia)
+            except OSError:
+                pass
         raise
 
 

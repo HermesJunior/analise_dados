@@ -19,6 +19,9 @@ def conectar_banco() -> DATABASE:
 
 try:
     st.session_state["db"] = conectar_banco()
+except ValueError as erro:
+    st.error(f"Configuração inválida: {erro}")
+    st.stop()
 except SQLAlchemyError:
     st.error("Não foi possível inicializar o banco de dados e o catálogo de recursos.")
     st.stop()

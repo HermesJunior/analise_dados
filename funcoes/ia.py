@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import sqlparse
 from dotenv import load_dotenv
@@ -95,7 +96,8 @@ FORMATO_RESPOSTA_GERAR_SQL = types.Schema(
 
 
 def criar_cliente() -> genai.Client:
-    load_dotenv("ai.env", override=True)
+    # Caminho absoluto: não depende do diretório em que o app foi iniciado.
+    load_dotenv(Path(__file__).resolve().parents[1] / "ai.env", override=True)
     return genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
 

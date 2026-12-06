@@ -1,20 +1,20 @@
-import os
-
 import pandas as pd
-from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
+from funcoes.configuracao import credenciais_banco
+
 
 def criar_engine():
-    load_dotenv("db.env", override=True)
+    # O banco depende do ambiente de config.toml: db.local.env (local) ou db.env (aws).
+    credenciais = credenciais_banco()
     url = URL.create(
         drivername="postgresql+psycopg2",
-        username=os.getenv("DB_USER"),
-        password=os.getenv("DB_PASS"),
-        host=os.getenv("DB_HOST"),
-        port=os.getenv("DB_PORT"),
-        database=os.getenv("DB_NAME"),
+        username=credenciais["DB_USER"],
+        password=credenciais["DB_PASS"],
+        host=credenciais["DB_HOST"],
+        port=int(credenciais["DB_PORT"]),
+        database=credenciais["DB_NAME"],
     )
     return create_engine(url, connect_args={"connect_timeout": 10})
 
